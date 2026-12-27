@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "软件2615 · 班级考勤",
+  "short_name": "班级考勤",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "lang": "zh-CN",
+  "theme_color": "#f4f6fa",
+  "background_color": "#f4f6fa",
+  "icons": [
+    { "src": "icon-180.png", "type": "image/png", "sizes": "180x180" },
+    { "src": "icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any maskable" }
+  ]
+}
