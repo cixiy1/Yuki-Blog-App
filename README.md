@@ -15,7 +15,7 @@ The mobile app of [Yuki-blog](https://yiyu14.top), built for Class 2615.
 
 ### iPhone 使用考勤
 
-独立的[考勤网页版](tool/attendance_web/README.md)与 Flutter 客户端共用周次、登记校验和 Excel 生成代码。部署后用 Safari 打开考勤网址，先添加到主屏幕，再从图标进入并录入。点右上角「？」可备份或恢复全部周次。各设备独立保存，网页与 Flutter 客户端之间没有自动同步。
+用 Safari 打开[软件2615 班级考勤](https://kaoqin.yiyu14.top/)，先添加到主屏幕，再从图标进入并录入。点右上角「？」可备份或恢复全部周次。网页与 Flutter 客户端共用周次、登记校验和 Excel 生成代码，各设备独立保存，没有自动同步。详见[使用与维护说明](tool/attendance_web/README.md)。
 
 ## Development
 

@@ -5,5 +5,7 @@
   Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'; frame-ancestors 'none'
   Permissions-Policy: camera=(), microphone=(), geolocation=(), web-share=(self)
   Cache-Control: no-cache
+/
+  Cache-Control: public, no-transform
 /sw.js
   Cache-Control: no-cache, must-revalidate

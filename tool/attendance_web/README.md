@@ -2,7 +2,7 @@
 
 ## iPhone 操作
 
-1. 用 Safari 打开已部署的考勤网址，点「分享」并选择「添加到主屏幕」。如有「作为网页 App 打开」选项，请开启。可参考 [Apple 的操作说明](https://support.apple.com/zh-cn/guide/iphone/iphea86e5236/ios)。
+1. 用 Safari 打开[软件2615 班级考勤](https://kaoqin.yiyu14.top/)，点「分享」并选择「添加到主屏幕」。如有「作为网页 App 打开」选项，请开启。可参考 [Apple 的操作说明](https://support.apple.com/zh-cn/guide/iphone/iphea86e5236/ios)。
 2. 第一次从主屏幕图标打开时保持联网。点右上角「？」查看离线文件状态。Safari 标签页和主屏幕入口可能分别保存数据，建议固定使用同一入口。
 3. 在「花名册」导入含「姓名」或「学生姓名」列的 `.xlsx`，也可粘贴姓名，每行一人。核对后保存。可以跳过这一步，登记时直接填姓名。
 4. 选教学周，点「登记考勤」。选同学、日期、考勤类型和节次。可直接点课程选节，临时调课时按实际节次修改。点已保存的记录可修改或删除。
@@ -27,6 +27,17 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory build/attendance-web
 
 打开 [本机预览](http://127.0.0.1:8080/)。用于手机时，只将构建成功的 `build/attendance-web/` 发布到独立的 HTTPS 站点根目录。不要上传整个 `build/`。使用支持 `_headers` 的静态托管，或按该文件配置响应头。服务工作线程仅缓存网页资源。使用固定域名以便读取原有本机记录。
 
+## 更新线上版本
+
+现有网址对应独立的 Cloudflare Worker `kaoqin-2615`。项目的 [Wrangler 配置](wrangler.jsonc) 只发布静态目录。网站首页使用 `Cache-Control: public, no-transform` 避免代理自动插入[访问统计脚本](https://developers.cloudflare.com/web-analytics/faq/)。此配置不修改博客及其他子域名。
+
+更新时核对班别、学期和课表更新时间，完成构建及本地回归测试。确认输出目录只有工具、图标、课表摘要、空白模板和响应头配置，再从项目根目录运行以下命令。第一条只检查配置，第二条才会更新线上版本。
+
+```sh
+wrangler deploy --config tool/attendance_web/wrangler.jsonc --no-autoconfig --dry-run
+wrangler deploy --config tool/attendance_web/wrangler.jsonc --no-autoconfig
+```
+
 ## 回归测试
 
 先完成构建。测试脚本需要 Node.js、Playwright 和 WebKit。可在临时目录安装测试依赖。
@@ -40,4 +51,4 @@ NODE_PATH="$deps/node_modules" node tool/attendance_web/smoke.cjs
 
 脚本使用独立的模拟 iPhone 浏览器上下文和虚构姓名。它会启动本地临时服务器，覆盖换周、导入、批量冲突、导出、备份恢复、多窗口写入和小屏布局。切断本地 HTTP 响应后再次加载并导出，用以检查离线能力。系统分享面板仅用模拟接收方检查文件交接，仍需真机确认。
 
-可将已部署的 HTTPS 网址作为 `smoke.cjs` 的唯一参数，在线检查相同流程。在线模式不会切断远端服务。测试日期对应 2026 年秋季学期，切换学期时应一起更新测试日期和课程断言。
+把 `https://kaoqin.yiyu14.top/` 作为 `smoke.cjs` 的唯一参数可以检查线上入口。在线测试会校验响应头和脚本来源，确认离线缓存接管刷新，不会切断远端服务。测试日期对应 2026 年秋季学期，切换学期时应一起更新测试日期和课程断言。

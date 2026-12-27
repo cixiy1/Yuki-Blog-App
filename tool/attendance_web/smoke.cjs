@@ -21,13 +21,19 @@ async function serve() {
     '.json': 'application/json',
     '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   }
-  const headers = Object.fromEntries(
-    fs
-      .readFileSync(path.join(webRoot, '_headers'), 'utf8')
-      .split('\n')
-      .filter((line) => line.startsWith('  ') && line.includes(':'))
-      .map((line) => [line.slice(0, line.indexOf(':')).trim(), line.slice(line.indexOf(':') + 1).trim()]),
-  )
+  const rules = fs.readFileSync(path.join(webRoot, '_headers'), 'utf8').split('\n')
+  function headersFor(pathname) {
+    const headers = {}
+    let applies = false
+    for (const line of rules) {
+      if (line.startsWith('/')) applies = line === '/*' || line === pathname
+      if (!applies || !line.startsWith('  ') || !line.includes(':')) continue
+      const name = line.slice(0, line.indexOf(':')).trim()
+      const value = line.slice(line.indexOf(':') + 1).trim()
+      headers[name] = headers[name] ? headers[name] + ', ' + value : value
+    }
+    return headers
+  }
   server = http.createServer((req, res) => {
     if (offline) return req.socket.destroy()
     const pathname = new URL(req.url, 'http://localhost').pathname
@@ -38,7 +44,7 @@ async function serve() {
       res.writeHead(404)
       return res.end()
     }
-    res.writeHead(200, { ...headers, 'Content-Type': type })
+    res.writeHead(200, { ...headersFor(pathname), 'Content-Type': type })
     fs.createReadStream(file).pipe(res)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -65,7 +71,7 @@ async function test(browser) {
   })
   page.on('dialog', (d) => d.accept())
   page.on('request', (r) => traffic.push([r.method(), r.url()]))
-  page.setDefaultTimeout(7000)
+  page.setDefaultTimeout(server ? 7000 : 30000)
   const by = (action) => page.locator(`[data-act="${action}"]`)
   const tap = (action) => by(action).first().click()
   const visible = (selector) => page.locator(selector).first().waitFor({ state: 'visible' })
@@ -120,8 +126,16 @@ async function test(browser) {
   }
   try {
     await page.clock.setFixedTime(new Date('2026-12-27T23:59:00+08:00'))
-    await page.goto(url, { waitUntil: 'networkidle' })
+    const first = await page.goto(url, { waitUntil: 'domcontentloaded' })
+    assert.equal(first.status(), 200)
+    assert.match(first.headers()['cache-control'] || '', /no-transform/)
+    assert.match(first.headers()['content-security-policy'] || '', /script-src 'self'/)
     await visible('.summary')
+    assert.deepEqual(
+      await page.evaluate(() => Array.from(document.scripts, (s) => s.getAttribute('src'))),
+      ['./engine.js', './app.js'],
+    )
+    await page.waitForFunction(() => navigator.serviceWorker?.controller != null)
     assert.match(await by('pick-week').innerText(), /第 17 周/)
     await page.clock.setFixedTime(new Date('2026-12-28T00:01:00+08:00'))
     await page.evaluate(() => window.dispatchEvent(new Event('pageshow')))
@@ -194,13 +208,11 @@ async function test(browser) {
     const backup = await saveFile('backup')
     const before = await book()
     const invalid = { format: key, book: { ...before, entries: [...before.entries, before.entries[0]] } }
-    await page
-      .locator('#restore')
-      .setInputFiles({
-        name: 'invalid.json',
-        mimeType: 'application/json',
-        buffer: Buffer.from(JSON.stringify(invalid)),
-      })
+    await page.locator('#restore').setInputFiles({
+      name: 'invalid.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(invalid)),
+    })
     await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('重叠'))
     assert.deepEqual(await book(), before)
     await back()
@@ -210,7 +222,8 @@ async function test(browser) {
     await visible('.summary')
     assert.equal((await book()).entries.length, 6)
     await page.evaluate((k) => localStorage.removeItem(k), key)
-    await page.reload({ waitUntil: 'networkidle' })
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await visible('.summary')
     await tap('help')
     await page.locator('#restore').setInputFiles(backup)
     await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('已恢复'))
@@ -219,7 +232,8 @@ async function test(browser) {
     await back()
     await page.waitForFunction(() => navigator.serviceWorker?.controller != null)
     if (server) offline = true
-    await page.reload({ waitUntil: 'domcontentloaded' })
+    const cached = await page.reload({ waitUntil: 'domcontentloaded' })
+    assert.equal(cached.fromServiceWorker(), true)
     await visible('.summary')
     await chooseWeek(17)
     await tap('preview')
