@@ -3,7 +3,7 @@
 /// 存在的理由：原生要写文件、Web 只能走 localStorage，两者 API 完全不同。
 /// 上层（CampusDbStore / TokenStore）只认这个接口。
 abstract interface class JsonStore {
-  /// 读一个键；不存在或解析失败返回 null。
+  /// 不存在返回 null。严格读取模式下，解析失败会抛错。
   Future<Map<String, dynamic>?> read(String key);
 
   /// 覆盖写一个键。

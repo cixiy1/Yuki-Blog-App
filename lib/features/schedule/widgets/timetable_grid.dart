@@ -12,7 +12,7 @@ const weekdayShortNames = ['一', '二', '三', '四', '五', '六', '日'];
 String weekdayLabel(int day) =>
     day >= 1 && day <= 7 ? _weekdayNames[day] : '周$day';
 
-/// 表头行高。左侧行标列顶部留同样高度，首行行标才和表体首行齐平。
+/// 表头最小行高。系统字体放大时允许星期和日期撑高表头。
 const _headerHeight = 36.0;
 
 /// 表头与表体之间的缝隙。
@@ -65,8 +65,8 @@ class TimetableGrid extends StatelessWidget {
         return Column(
           children: [
             if (days.isNotEmpty) ...[
-              SizedBox(
-                height: _headerHeight,
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: _headerHeight),
                 child: _DayHeaderRow(
                   days: days,
                   weekMonday: weekMonday,

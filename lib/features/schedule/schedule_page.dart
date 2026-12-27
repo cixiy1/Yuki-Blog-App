@@ -5,6 +5,7 @@ import 'package:yuki_blog_app/core/network_timetable_repository.dart';
 import 'package:yuki_blog_app/core/timetable_repository.dart';
 import 'package:yuki_blog_app/core/timetable_resolver.dart';
 import 'package:yuki_blog_app/models/timetable.dart';
+import 'package:yuki_blog_app/features/attendance/attendance_page.dart';
 import 'package:yuki_blog_app/features/schedule/widgets/changelog_panel.dart';
 import 'package:yuki_blog_app/features/schedule/widgets/course_detail_panel.dart';
 import 'package:yuki_blog_app/features/schedule/widgets/notices_panel.dart';
@@ -136,6 +137,9 @@ class _ScheduleBodyState extends State<_ScheduleBody>
   bool _pendingCommit = false;
   int? _pendingTargetWeek;
 
+  // 点完翻周立即打开考勤时，沿用已选的目标周，避免记到上一页。
+  int get _requestedWeek => _pendingTargetWeek ?? _viewWeek;
+
   /// 网格区宽度（拖拽位移换算进度用），由网格的 LayoutBuilder 回填。
   double _pagerWidth = 0;
 
@@ -236,10 +240,7 @@ class _ScheduleBodyState extends State<_ScheduleBody>
   /// 「下一周」就翻两周。基准不取 [_viewWeek]——动画进行中它还没提交，
   /// 取它会让连点重复瞄准同一页。
   void _shiftWeek(int delta) {
-    final base = (_settle.isAnimating && _pendingTargetWeek != null)
-        ? _pendingTargetWeek!
-        : _viewWeek;
-    _animateToWeek(base + delta);
+    _animateToWeek(_requestedWeek + delta);
   }
 
   /// 翻到绝对目标周（周次弹层 / 回到本周 / 相对翻页的落点）。
@@ -320,7 +321,19 @@ class _ScheduleBodyState extends State<_ScheduleBody>
       ),
       children: [
         if (widget.stale) _StaleDataBanner(updated: meta.updated),
-        _ScheduleHeader(meta: meta),
+        _ScheduleHeader(
+          meta: meta,
+          onAttendance: () {
+            final attendance = AttendancePage(
+              resolver: _resolver,
+              initialWeek: _requestedWeek,
+              offline: widget.stale,
+            );
+            Navigator.of(context, rootNavigator: true).push(
+              MaterialPageRoute<void>(builder: (_) => attendance),
+            );
+          },
+        ),
         const SizedBox(height: AppTheme.spacingMd),
         WeekBar(
           week: _viewWeek,
@@ -411,7 +424,7 @@ class _ScheduleBodyState extends State<_ScheduleBody>
               final neighbor = _neighborWeek;
               final isWide =
                   w >= SchedulePalette.wideBreakpoint;
-              final isCurrentWeek = _viewWeek == _realWeek;
+              final isCurrentWeek = _requestedWeek == _realWeek;
               return Stack(
                 clipBehavior: Clip.none,
                 children: [
@@ -532,9 +545,10 @@ class _ScheduleBodyState extends State<_ScheduleBody>
 }
 
 class _ScheduleHeader extends StatelessWidget {
-  const _ScheduleHeader({required this.meta});
+  const _ScheduleHeader({required this.meta, required this.onAttendance});
 
   final TimetableMeta meta;
+  final VoidCallback onAttendance;
 
   @override
   Widget build(BuildContext context) {
@@ -566,6 +580,16 @@ class _ScheduleHeader extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ],
+          ),
+        ),
+        const SizedBox(width: AppTheme.spacingSm),
+        FilledButton.tonalIcon(
+          onPressed: onAttendance,
+          icon: const Icon(Icons.fact_check_outlined, size: 18),
+          label: const Text('考勤'),
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(0, 40),
+            padding: const EdgeInsets.symmetric(horizontal: 14),
           ),
         ),
       ],

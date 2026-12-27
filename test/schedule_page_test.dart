@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:yuki_blog_app/core/asset_timetable_repository.dart';
 import 'package:yuki_blog_app/core/network_timetable_repository.dart';
 import 'package:yuki_blog_app/core/timetable_resolver.dart';
+import 'package:yuki_blog_app/features/attendance/attendance_page.dart';
 import 'package:yuki_blog_app/features/schedule/schedule_page.dart';
 import 'package:yuki_blog_app/features/schedule/widgets/course_cell.dart';
 import 'package:yuki_blog_app/features/schedule/widgets/course_detail_panel.dart';
@@ -23,8 +24,15 @@ Finder backToToday() => find.ancestor(
 );
 
 void main() {
-  final data = TimetableData.fromRawJson(
+  // 让“今天”固定落在有课的第 17 周，保留两周翻页空间。
+  // 真实周次已到第 18/19 周时，连点两次也不应出现不存在的第 20 周。
+  final fixture = jsonDecode(
       File('assets/data/schedule-2615.json').readAsStringSync());
+  final now = DateTime.now();
+  final firstMonday = DateTime(
+      now.year, now.month, now.day - now.weekday + 1 - 16 * 7);
+  fixture['meta']['week1Monday'] = firstMonday.toIso8601String();
+  final data = TimetableData.fromRawJson(jsonEncode(fixture));
   final realWeek = TimetableResolver(data).currentWeek();
 
   Widget wrapApp() => MaterialApp(
@@ -235,6 +243,19 @@ void main() {
   });
 
 
+
+  testWidgets('翻周后立即进考勤，登记页采用新选的周次', (tester) async {
+    await pumpTall(tester, wrapApp());
+    await tester.tap(find.byTooltip('下一周'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.text('考勤'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    final page = tester.widget<AttendancePage>(find.byType(AttendancePage));
+    expect(page.initialWeek, realWeek + 1);
+    expect(page.resolver.data, same(data));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('下一周后出现「回到本周」，且可跳回', (tester) async {
     await pumpTall(tester, wrapApp());

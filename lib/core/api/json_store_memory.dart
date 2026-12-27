@@ -23,4 +23,4 @@ class MemoryJsonStore implements JsonStore {
   bool get isPersistent => false;
 }
 
-JsonStore createJsonStore() => MemoryJsonStore();
+JsonStore createJsonStore({bool strictRead = false}) => MemoryJsonStore();

@@ -241,6 +241,12 @@ Future<void> showWeekPicker(
     showDragHandle: true,
     builder: (sheetContext) {
       final scheme = Theme.of(sheetContext).colorScheme;
+      final scaler = MediaQuery.textScalerOf(sheetContext);
+      // 两行内容随字号增高。窄屏减少列数，避免把「第 17 周」拆成两行。
+      final columns = (MediaQuery.sizeOf(sheetContext).width /
+              (scaler.scale(13) * 6 + 16))
+          .floor()
+          .clamp(2, 4);
       return SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -255,11 +261,12 @@ Future<void> showWeekPicker(
               Flexible(
                 child: GridView.builder(
                   shrinkWrap: true,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 4,
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
                     mainAxisSpacing: AppTheme.spacingSm,
                     crossAxisSpacing: AppTheme.spacingSm,
-                    childAspectRatio: 1.5,
+                    mainAxisExtent:
+                        16 + 1.5 * (scaler.scale(13) + scaler.scale(10)),
                   ),
                   itemCount: totalWeeks,
                   itemBuilder: (context, index) {

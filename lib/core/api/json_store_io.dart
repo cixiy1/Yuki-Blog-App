@@ -10,10 +10,11 @@ import 'json_store_base.dart';
 /// 保存用「写临时文件 → rename 覆盖」，同目录 rename 是原子的，
 /// 进程中途被杀不会留下半截 JSON。
 class FileJsonStore implements JsonStore {
-  FileJsonStore({Future<Directory>? directory})
+  FileJsonStore({Future<Directory>? directory, this.strictRead = false})
       : _directory = directory ?? getApplicationDocumentsDirectory();
 
   final Future<Directory> _directory;
+  final bool strictRead;
 
   Future<Directory> get _dir async {
     final base = await _directory;
@@ -30,8 +31,10 @@ class FileJsonStore implements JsonStore {
       final file = await _fileOf(key);
       if (!await file.exists()) return null;
       final decoded = jsonDecode(await file.readAsString());
-      return decoded is Map<String, dynamic> ? decoded : null;
+      if (decoded is! Map<String, dynamic>) throw const FormatException();
+      return decoded;
     } catch (_) {
+      if (strictRead) rethrow;
       // 文件损坏 / 权限问题一律当作「没有」，让上层走重新播种。
       return null;
     }
@@ -55,4 +58,5 @@ class FileJsonStore implements JsonStore {
   bool get isPersistent => true;
 }
 
-JsonStore createJsonStore() => FileJsonStore();
+JsonStore createJsonStore({bool strictRead = false}) =>
+    FileJsonStore(strictRead: strictRead);
