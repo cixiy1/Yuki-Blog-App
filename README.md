@@ -13,9 +13,9 @@ The mobile app of [Yuki-blog](https://yiyu14.top), built for Class 2615.
 
 花名册和考勤按班级保存在本机，切换校园演示账号不会隔离或清除数据。建议在个人设备上使用，清除应用数据前先导出需要留存的周表。请勿把真实花名册、登记文件或导出结果放进项目资源或测试目录。
 
-### iPhone 使用考勤
+### 手机浏览器使用考勤
 
-用 Safari 打开[软件2615 班级考勤](https://kaoqin.yiyu14.top/)，先添加到主屏幕，再从图标进入并录入。点右上角「？」可备份或恢复全部周次。网页与 Flutter 客户端共用周次、登记校验和 Excel 生成代码，各设备独立保存，没有自动同步。详见[使用与维护说明](tool/attendance_web/README.md)。
+在安卓浏览器或 iPhone Safari 打开[软件2615 班级考勤](https://kaoqin.yiyu14.top/)。已登记过的同学请沿用原浏览器或原主屏幕入口，可在「？」中备份和[检查更新](https://kaoqin.yiyu14.top/update)。网页和 Flutter 客户端共用填表规则，各自只在本机保存。详见[使用与维护说明](tool/attendance_web/README.md)。
 
 ## Development
 

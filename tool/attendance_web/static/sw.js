@@ -1,22 +1,20 @@
 // 只缓存应用文件。姓名、记录、备份和导出文件不经过网络。
 const prefix = 'class2615-attendance-'
 const cacheName = prefix + '__CACHE_ID__'
-const files = [
-  './',
-  'manifest.webmanifest',
-  'icon-180.png',
-  'icon-512.png',
-  'style.css',
-  'app.js',
-  'engine.js',
-  'calendar.json',
-  'attendance-template.xlsx',
-].map((name) => new URL(name, self.registration.scope).href)
+const files = new Map(
+  Object.entries(JSON.parse('__ASSET_HASHES__')).map(([name, integrity]) => [
+    new URL(name, self.registration.scope).href,
+    integrity,
+  ]),
+)
 self.addEventListener('install', (event) =>
   event.waitUntil(
     (async () => {
       const cache = await caches.open(cacheName)
-      await cache.addAll(files.map((url) => new Request(url, { cache: 'reload' })))
+      // 只有完整、同版的资源才能接替旧缓存。更新失败时保留原有离线版本。
+      await cache.addAll(
+        Array.from(files, ([url, integrity]) => new Request(url, { cache: 'reload', integrity })),
+      )
       await self.skipWaiting()
     })(),
   ),
@@ -40,7 +38,7 @@ self.addEventListener('fetch', (event) => {
   url.search = ''
   const asset =
     url.href === new URL('index.html', self.registration.scope).href ? self.registration.scope : url.href
-  if (!files.includes(asset)) return
+  if (!files.has(asset)) return
   event.respondWith(
     (async () => {
       const cached = await (await caches.open(cacheName)).match(asset)

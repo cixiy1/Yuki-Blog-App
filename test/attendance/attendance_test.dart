@@ -50,6 +50,37 @@ void main() {
     expect(attendanceDate(report.rows.last.entry.date), '12.25（周五）');
   });
 
+  test('同名同类型同节序才合写日期，多段仍各占一行，分别累计节数', () {
+    final book = AttendanceBook(
+      entries: [
+        for (final day in [27, 23, 21, 25, 22])
+          entry([1, 2, 3, 7, 8], day: day),
+        entry([1, 2, 3], day: 24),
+        entry([1, 2, 3, 7, 8], day: 26, kind: AttendanceKind.personal),
+        entry([1, 2, 3, 7, 8], name: '乙同学'),
+      ],
+    );
+    final report = AttendanceReport(resolver: resolver, week: 17, book: book);
+    expect(report.entries.length, 8);
+    expect(report.rows.first.previewDate, '12.21 周一\n至12.23 周三');
+    expect(report.rows[5].previewDate, '12.25 周五，\n12.27 周日');
+    expect(report.rows.last.previewDate, '12.26\n周六');
+    expect(report.rows.map((r) => r.dateLabel), [
+      '12.21-12.23（周一至周三）',
+      '12.21-12.23（周一至周三）',
+      '12.21（周一）',
+      '12.21（周一）',
+      '12.24（周四）',
+      '12.25（周五），12.27（周日）',
+      '12.25（周五），12.27（周日）',
+      '12.26（周六）',
+      '12.26（周六）',
+    ]);
+    expect(report.rows.map((r) => r.count), [9, 6, 3, 2, 3, 6, 4, 3, 2]);
+    expect(report.count(), 38);
+    expect(report.count(AttendanceColumn.leave), 38);
+  });
+
   test('跨年周按实际日期隔离，周日计入、下周一排除，日期补零', () {
     final book = AttendanceBook(
       entries: [

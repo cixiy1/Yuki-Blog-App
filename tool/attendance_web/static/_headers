@@ -7,5 +7,9 @@
   Cache-Control: no-cache
 /
   Cache-Control: public, no-transform
+/update
+  Cache-Control: public, no-transform
+/update.html
+  Cache-Control: public, no-transform
 /sw.js
   Cache-Control: no-cache, must-revalidate

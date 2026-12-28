@@ -39,6 +39,7 @@ class _AttendancePreviewState extends State<AttendancePreview> {
   @override
   Widget build(BuildContext context) {
     final report = widget.report;
+    final multiDay = report.rows.any((row) => row.dates.length > 1);
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     return PopScope(
@@ -76,12 +77,12 @@ class _AttendancePreviewState extends State<AttendancePreview> {
                 borderRadius: BorderRadius.circular(14),
                 child: Table(
                   defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-                  columnWidths: const {
-                    0: FlexColumnWidth(1.2),
-                    1: FlexColumnWidth(1.25),
-                    2: FlexColumnWidth(1.1),
-                    3: FlexColumnWidth(1),
-                    4: FlexColumnWidth(.85),
+                  columnWidths: {
+                    0: const FlexColumnWidth(1.2),
+                    1: FlexColumnWidth(multiDay ? 2.1 : 1.25),
+                    2: const FlexColumnWidth(1.1),
+                    3: const FlexColumnWidth(1),
+                    4: const FlexColumnWidth(.85),
                   },
                   border: TableBorder(
                     horizontalInside: BorderSide(
@@ -102,12 +103,10 @@ class _AttendancePreviewState extends State<AttendancePreview> {
                       TableRow(
                         children: [
                           _cell(row.entry.name),
-                          _cell(
-                            '${attendanceDate(row.entry.date).substring(0, 5)}\n${attendanceWeekday(row.entry.date)}',
-                          ),
+                          _cell(row.previewDate),
                           _cell(row.range.label),
                           _cell(row.entry.kind.label),
-                          _cell('${row.range.length}'),
+                          _cell('${row.count}'),
                         ],
                       ),
                   ],

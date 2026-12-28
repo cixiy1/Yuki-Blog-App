@@ -92,6 +92,13 @@ small,
 .note {
   margin-top: 12px;
 }
+.note a {
+  color: var(--blue);
+  text-underline-offset: 3px;
+}
+#export-status a {
+  white-space: nowrap;
+}
 .note.center {
   text-align: center;
 }
@@ -622,6 +629,20 @@ td small {
   display: block;
   font-size: 12px;
 }
+.multi-day :is(th, td):first-child {
+  width: 21%;
+}
+.multi-day :is(th, td):nth-child(2) {
+  width: 33%;
+}
+.multi-day :is(th, td):last-child {
+  width: 13%;
+}
+.dates {
+  white-space: pre-line;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.65;
+}
 .instructions {
   padding-left: 20px;
   margin-bottom: 0;
@@ -803,7 +824,7 @@ dialog .sticky {
   }
   td,
   th {
-    padding-block: 9px;
+    padding-block: 7px;
   }
 }
 @media (max-height: 600px) {

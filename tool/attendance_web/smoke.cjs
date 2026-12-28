@@ -1,5 +1,6 @@
-// 在隔离的 WebKit 上下文内使用虚构姓名。见 README 的运行方法。
-const { webkit, devices } = require('playwright')
+// 在隔离的移动浏览器上下文内使用虚构姓名。见 README 的运行方法。
+const { webkit, chromium, devices } = require('playwright')
+const android = process.env.BROWSER === 'chromium'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -9,6 +10,8 @@ let url = process.argv[2]
 let offline = false
 let server
 const webRoot = path.resolve(__dirname, '../../build/attendance-web')
+let servedRoot = webRoot
+let wrongTemplate = false
 
 // 对本地构建直接切断 HTTP 响应。WebKit 的 setOffline 会先于 Service Worker 阻断导航。
 async function serve() {
@@ -37,14 +40,18 @@ async function serve() {
   server = http.createServer((req, res) => {
     if (offline) return req.socket.destroy()
     const pathname = new URL(req.url, 'http://localhost').pathname
-    const name = pathname === '/' ? 'index.html' : pathname.slice(1)
+    const name =
+      pathname === '/' ? 'index.html' : pathname === '/update' ? 'update.html' : pathname.slice(1)
     const type = types[path.extname(name)]
-    const file = path.join(webRoot, name)
+    const file = path.join(servedRoot, name)
     if (!type || !/^[\w.-]+$/.test(name) || !fs.existsSync(file)) {
       res.writeHead(404)
       return res.end()
     }
     res.writeHead(200, { ...headersFor(pathname), 'Content-Type': type })
+    if (wrongTemplate && name === 'attendance-template.xlsx') {
+      return res.end(Buffer.concat([fs.readFileSync(file), Buffer.from('stale')]))
+    }
     fs.createReadStream(file).pipe(res)
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -54,9 +61,52 @@ const out = process.env.CHECK_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'atte
 fs.mkdirSync(out, { recursive: true })
 const key = 'attendance:software2615:v1'
 
+// 可选。用历史版本的静态目录验证用户从已有离线缓存升级时仍能看到原记录。
+async function testUpgrade(browser, previous) {
+  const context = await browser.newContext({ ...devices[android ? 'Pixel 7' : 'iPhone 13'] })
+  const page = await context.newPage()
+  const stored = JSON.stringify({
+    roster: ['示例甲'],
+    entries: [{ name: '示例甲', date: '2026-12-21', kind: 'sick', periods: [1, 2, 3, 4, 7, 8] }],
+  })
+  page.setDefaultTimeout(12000)
+  try {
+    servedRoot = previous
+    await page.goto(url)
+    await page.waitForFunction(() => navigator.serviceWorker?.controller != null)
+    await page.evaluate(([k, s]) => localStorage.setItem(k, s), [key, stored])
+    const previousCaches = await page.evaluate(() => caches.keys())
+    assert(previousCaches.length)
+    servedRoot = webRoot
+    // 模拟发布切换时 CDN 返回了不匹配的模板。旧缓存必须仍可使用。
+    wrongTemplate = true
+    await page.goto(url + 'update', { waitUntil: 'commit' })
+    await page.getByText(/暂时无法确认更新/).waitFor()
+    const keys = await page.evaluate(() => caches.keys())
+    assert(previousCaches.every((k) => keys.includes(k)))
+    assert.equal(await page.evaluate((k) => localStorage.getItem(k), key), stored)
+    console.log('Mismatched template rejected. Old cache and local records retained.')
+    wrongTemplate = false
+    await page.goto(url + 'update', { waitUntil: 'commit' })
+    await page.locator('.summary').waitFor()
+    assert.equal(await page.evaluate((k) => localStorage.getItem(k), key), stored)
+    assert.notDeepEqual(await page.evaluate(() => caches.keys()), previousCaches)
+    await page.locator('[data-act="pick-week"]').click()
+    await page.locator('[data-week="17"]').click()
+    await page.locator('[data-act="preview"]').click()
+    await page.locator('a[download]').waitFor()
+    assert.equal(await page.locator('tbody tr').count(), 2)
+    console.log('Upgrade replaced the old offline resources and preserved local records byte for byte.')
+  } finally {
+    wrongTemplate = false
+    servedRoot = webRoot
+    await context.close()
+  }
+}
+
 async function test(browser) {
   const context = await browser.newContext({
-    ...devices['iPhone 13'],
+    ...devices[android ? 'Pixel 7' : 'iPhone 13'],
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     deviceScaleFactor: 1,
@@ -83,7 +133,7 @@ async function test(browser) {
     )
     assert(
       await page.evaluate(() =>
-        Array.from(document.querySelectorAll('footer button')).every((b) => {
+        Array.from(document.querySelectorAll('footer button, footer a')).every((b) => {
           const r = b.getBoundingClientRect()
           return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight
         }),
@@ -141,13 +191,14 @@ async function test(browser) {
     await page.evaluate(() => window.dispatchEvent(new Event('pageshow')))
     assert.match(await by('pick-week').innerText(), /第 18 周/)
     await layout('empty')
-    assert(
-      await page.evaluate(
-        () =>
-          document.querySelector('.hint').getBoundingClientRect().bottom <=
-          document.querySelector('footer').getBoundingClientRect().top,
-      ),
-    )
+    if (!android)
+      assert(
+        await page.evaluate(
+          () =>
+            document.querySelector('.hint').getBoundingClientRect().bottom <=
+            document.querySelector('footer').getBoundingClientRect().top,
+        ),
+      )
     await chooseWeek(16)
     await page.clock.setFixedTime(new Date('2026-12-29T11:01:00+08:00'))
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
@@ -156,7 +207,20 @@ async function test(browser) {
     await periods([2])
     await save()
     assert.equal((await book()).entries.length, 3)
+    // 第一次读取模板失败也要先显示周报，并可直接在本页重试。
+    await page.evaluate(() => {
+      const realFetch = window.fetch
+      window.fetch = (...args) => {
+        if (!String(args[0]).endsWith('attendance-template.xlsx')) return realFetch(...args)
+        window.fetch = realFetch
+        return Promise.reject(new Error('模拟临时断网'))
+      }
+    })
     await tap('preview')
+    await visible('table')
+    await visible('[data-act="retry-export"]')
+    assert.match(await page.locator('#export-status').innerText(), /模板/)
+    await tap('retry-export')
     const fixture = await saveFile('download')
     console.log('Synthetic register and XLSX download:', path.basename(fixture))
     await back()
@@ -199,6 +263,7 @@ async function test(browser) {
     await visible('table')
     assert.equal(await page.locator('tbody tr').count(), 5)
     assert.match(await page.locator('h2').first().innerText(), /3 人，5 行，14 节/)
+    await visible('a[download]')
     await layout('preview')
     const excel = await saveFile('download')
     assert.equal(path.basename(excel), '软件2615班第17周考勤表.xlsx')
@@ -267,6 +332,65 @@ async function test(browser) {
     assert.ok(shared[1].includes('spreadsheetml.sheet') && shared[2] > 4096)
     console.log('Web Share handoff verified with a stub file receiver')
     await back()
+    const beforeFaults = await book()
+    // 模拟不回复的后台任务。表格和返回键必须始终可用，退出后结束任务。
+    await page.evaluate(() => {
+      window.realWorker = window.Worker
+      window.realFile = window.File
+      window.Worker = class {
+        postMessage({ book }) {
+          const data = JSON.parse(book)
+          window.sentToWorker = [data.roster.length, data.entries.length]
+        }
+        terminate() {
+          window.wasTerminated = true
+        }
+      }
+    })
+    await tap('preview')
+    await visible('tbody tr')
+    await page.waitForFunction(() => window.sentToWorker)
+    assert.deepEqual(await page.evaluate(() => window.sentToWorker), [0, 5])
+    assert.equal(await by('download').count(), 0)
+    await back()
+    assert(await page.evaluate(() => window.wasTerminated))
+    await page.evaluate(() => {
+      const later = window.setTimeout
+      window.setTimeout = (fn, delay, ...args) => {
+        if (delay === 10000) {
+          window.setTimeout = later
+          return later(fn, 250)
+        }
+        return later(fn, delay, ...args)
+      }
+    })
+    await tap('preview')
+    await visible('table')
+    await visible('[data-act="compatible-export"]')
+    assert.match(await page.locator('#export-status').innerText(), /时间过长/)
+    await tap('compatible-export')
+    await visible('a[download]')
+    await back()
+    await page.evaluate(() => {
+      window.Worker = undefined
+      window.File = undefined
+    })
+    await tap('preview')
+    await visible('table')
+    await visible('a[download]')
+    assert.equal(await by('share').count(), 0)
+    const fallback = page.waitForEvent('download')
+    await tap('download')
+    const direct = await fallback
+    assert.equal(direct.suggestedFilename(), path.basename(excel))
+    await direct.saveAs(path.join(out, 'compatible.xlsx'))
+    await back()
+    assert.deepEqual(await book(), beforeFaults)
+    await page.evaluate(() => {
+      window.Worker = window.realWorker
+      window.File = window.realFile
+    })
+    console.log('Preview survives unavailable template, stalled worker and missing File/Worker APIs.')
     await page.setViewportSize({ width: 320, height: 568 })
     await page.emulateMedia({ colorScheme: 'dark' })
     await layout('compact')
@@ -302,6 +426,18 @@ async function test(browser) {
     await visible('table')
     await layout('landscape')
     await back()
+    await chooseWeek(18)
+    await tap('preview')
+    await visible('table')
+    assert.match(await page.locator('tbody').innerText(), /本周没有登记/)
+    await saveFile('download')
+    await back()
+    const beforeUpdate = await book()
+    await tap('help')
+    await page.locator('a[href="./update"]').click()
+    await visible('.summary')
+    assert.deepEqual(await book(), beforeUpdate)
+    console.log('Empty week preview, download and in-place refresh OK.')
     assert.deepEqual(
       traffic.filter(([method, u]) => method !== 'GET' || !u.startsWith(new URL(url).origin + '/')),
       [],
@@ -319,9 +455,13 @@ async function test(browser) {
 }
 
 ;(async () => {
-  const browser = await webkit.launch({ headless: true })
+  console.log(android ? 'Chromium / Pixel 7' : 'WebKit / iPhone 13')
+  const browser = android
+    ? await chromium.launch({ headless: true, executablePath: process.env.CHROME_PATH })
+    : await webkit.launch({ headless: true })
   try {
     if (!url) await serve()
+    if (server && process.env.PREVIOUS_SITE) await testUpgrade(browser, process.env.PREVIOUS_SITE)
     await test(browser)
   } finally {
     await browser.close()

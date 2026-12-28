@@ -182,7 +182,84 @@ class AttendanceBook {
   );
 }
 
-typedef AttendanceRow = ({AttendanceEntry entry, PeriodRange range});
+/// 每行只写一段连续节次。学生、假别和节次完全一致时才合写日期。
+class AttendanceRow {
+  AttendanceRow(this.entry, this.range, this.dates);
+
+  final AttendanceEntry entry;
+  final PeriodRange range;
+  final List<DateTime> dates;
+  int get count => range.length * dates.length;
+  bool get _consecutive =>
+      dates.length > 1 && attendanceDay(dates.first, 1) == dates[1];
+
+  /// 手机预览让每个日期和对应星期排在一起，Excel 仍使用完整日期格式。
+  String get previewDate {
+    String compact(DateTime d) =>
+        '${attendanceDate(d).substring(0, 5)} ${attendanceWeekday(d)}';
+    if (dates.length == 1) {
+      return '${attendanceDate(dates.first).substring(0, 5)}\n${attendanceWeekday(dates.first)}';
+    }
+    return _consecutive
+        ? '${compact(dates.first)}\n至${compact(dates.last)}'
+        : dates.map(compact).join('，\n');
+  }
+
+  String get dateLabel {
+    if (dates.length == 1) return attendanceDate(dates.single);
+    if (!_consecutive) {
+      return dates.map(attendanceDate).join('，');
+    }
+    final from = attendanceDate(dates.first).substring(0, 5);
+    final to = attendanceDate(dates.last).substring(0, 5);
+    return '$from-$to（${attendanceWeekday(dates.first)}至${attendanceWeekday(dates.last)}）';
+  }
+}
+
+/// 依据校方教程第 7、8 页。相邻日期写成区间，分散的单日用中文逗号。
+/// 一行最多放两个分散的日期，以免超出原表固定宽度的日期栏。
+Iterable<List<DateTime>> _dateGroups(List<DateTime> dates) sync* {
+  DateTime? pending;
+  for (int first = 0; first < dates.length;) {
+    var end = first + 1;
+    while (end < dates.length &&
+        dates[end] == attendanceDay(dates[end - 1], 1)) {
+      end++;
+    }
+    if (end - first > 1) {
+      if (pending != null) yield [pending];
+      pending = null;
+      yield dates.sublist(first, end);
+    } else if (pending == null) {
+      pending = dates[first];
+    } else {
+      yield [pending, dates[first]];
+      pending = null;
+    }
+    first = end;
+  }
+  if (pending != null) yield [pending];
+}
+
+List<AttendanceRow> _exportRows(List<AttendanceEntry> entries) {
+  final groups = <(String, AttendanceKind, String), List<AttendanceEntry>>{};
+  for (final entry in entries) {
+    (groups[(entry.name, entry.kind, entry.periodText)] ??= []).add(entry);
+  }
+  final byFirst = <AttendanceEntry, List<DateTime>>{};
+  for (final group in groups.values) {
+    var index = 0;
+    for (final dates in _dateGroups(group.map((e) => e.date).toList())) {
+      byFirst[group[index]] = List.unmodifiable(dates);
+      index += dates.length;
+    }
+  }
+  return List.unmodifiable([
+    for (final entry in entries)
+      if (byFirst[entry] case final dates?)
+        for (final range in entry.ranges) AttendanceRow(entry, range, dates),
+  ]);
+}
 
 /// 预览和实际导出共用一份已分行、按日排序的快照。
 class AttendanceReport {
@@ -210,10 +287,7 @@ class AttendanceReport {
         date: List<AttendanceEntry>.unmodifiable(byDay[date]!),
     });
     entries = List.unmodifiable(days.values.expand((list) => list));
-    rows = List.unmodifiable([
-      for (final e in entries)
-        for (final r in e.ranges) (entry: e, range: r),
-    ]);
+    rows = _exportRows(entries);
   }
   static const college = '人工智能学院';
   static const teacher = '丁灿';
@@ -228,9 +302,7 @@ class AttendanceReport {
     0,
     (sum, row) =>
         sum +
-        (column == null || row.entry.kind.column == column
-            ? row.range.length
-            : 0),
+        (column == null || row.entry.kind.column == column ? row.count : 0),
   );
 
   String get fileName {

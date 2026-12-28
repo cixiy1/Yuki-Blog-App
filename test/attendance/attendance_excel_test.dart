@@ -60,6 +60,65 @@ void main() {
     checkColumns(template, source);
   });
 
+  test('保留校方列宽、模板批注和教程规定的明细格式，无筛选或个人路径', () {
+    XmlElement first(XmlNode parent, String tag) =>
+        parent.findAllElements(tag, namespace: '*').first;
+    expect(first(source, 'dimension').getAttribute('ref'), 'A1:K63');
+    expect(
+      first(source, 'sheetView').getAttribute('zoomScale') ?? '100',
+      '100',
+    );
+    expect(source.findAllElements('autoFilter', namespace: '*'), isEmpty);
+    expect(
+      first(source, 'cols').childElements.map((c) => c.getAttribute('width')),
+      [
+        '9.17592592592593',
+        '15.1759259259259',
+        '12.3611111111111',
+        '38.6296296296296',
+        '14.1759259259259',
+        '11.3611111111111',
+        '9',
+      ],
+    );
+    XmlDocument part(String path) =>
+        XmlDocument.parse(utf8.decode(template.findFile(path)!.content));
+    final workbook = part('xl/workbook.xml');
+    expect(workbook.findAllElements('absPath', namespace: '*'), isEmpty);
+    expect(workbook.toXmlString(), isNot(contains('_FilterDatabase')));
+    final comments = part('xl/comments1.xml');
+    expect(first(comments, 'author').innerText, '模板');
+    expect(
+      comments
+          .findAllElements('comment', namespace: '*')
+          .map((c) => c.getAttribute('ref')),
+      contains('K3'),
+    );
+    final styles = part('xl/styles.xml');
+    final formats = first(styles, 'cellXfs').childElements.toList();
+    final fonts = first(styles, 'fonts').childElements.toList();
+    final borders = first(styles, 'borders').childElements.toList();
+    final ids = first(source, 'sheetData').childElements
+        .skip(3)
+        .expand((r) => r.childElements)
+        .map((c) => int.parse(c.getAttribute('s')!))
+        .toSet();
+    for (final id in ids) {
+      final style = formats[id];
+      final font = fonts[int.parse(style.getAttribute('fontId')!)];
+      expect(first(font, 'name').getAttribute('val'), '宋体');
+      expect(first(font, 'sz').getAttribute('val'), '14');
+      final align = first(style, 'alignment');
+      expect(align.getAttribute('horizontal'), 'center');
+      expect(align.getAttribute('vertical'), 'center');
+      expect(align.getAttribute('wrapText') ?? '0', '0');
+      final border = borders[int.parse(style.getAttribute('borderId')!)];
+      for (final side in ['left', 'top', 'right', 'bottom']) {
+        expect(first(border, side).getAttribute('style'), 'thin');
+      }
+    }
+  });
+
   XmlDocument export(List<AttendanceEntry> entries) {
     final report = AttendanceReport(
       resolver: resolver,
@@ -112,11 +171,16 @@ void main() {
     );
     expect(sheet.findAllElements('pane', namespace: '*'), isEmpty);
     for (final doc in [source, sheet]) {
+      final height = doc
+          .findAllElements('sheetFormatPr', namespace: '*')
+          .single
+          .getAttribute('defaultRowHeight');
+      expect(height, '17.5');
       final rows = doc.findAllElements('row', namespace: '*').skip(3);
       expect(rows.length, 60);
       for (final r in rows) {
         expect(r.innerText, isEmpty);
-        expect(r.getAttribute('ht'), '17.5');
+        expect(r.getAttribute('ht') ?? height, '17.5');
         expect(r.childElements.length, 11);
       }
     }
@@ -172,6 +236,35 @@ void main() {
     expect(sheet.findAllElements('f', namespace: '*'), isEmpty);
   });
 
+  test('跨年连续日期和不相邻日期写入 D 列，节数按实际日期累计', () {
+    final sheet = export([
+      for (final day in [28, 30, 31, 32, 34])
+        AttendanceEntry(
+          name: '甲同学',
+          date: DateTime(2026, 12, day),
+          kind: AttendanceKind.personal,
+          periods: [1, 2, 3],
+        ),
+    ]);
+    expect(cell(sheet, 'D4').innerText, '12.28（周一）');
+    expect(cell(sheet, 'D5').innerText, '12.30-01.01（周三至周五）');
+    expect(cell(sheet, 'I5').innerText, '9');
+    expect(cell(sheet, 'K5').innerText, '事假');
+    expect(cell(sheet, 'D6').innerText, '01.03（周日）');
+    final separate = export([
+      for (final day in [28, 30])
+        AttendanceEntry(
+          name: '甲同学',
+          date: DateTime(2026, 12, day),
+          kind: AttendanceKind.absent,
+          periods: [1, 2, 3],
+        ),
+    ]);
+    expect(cell(separate, 'D4').innerText, '12.28（周一），12.30（周三）');
+    expect(cell(separate, 'F4').innerText, '6');
+    expect(cell(separate, 'K4').innerText, isEmpty);
+  });
+
   test('超出 60 行的明细复制空白行格式并正确续写地址和数值', () {
     final sheet = export([
       for (var i = 0; i < 62; i++)
@@ -181,6 +274,13 @@ void main() {
         ]),
     ]);
     expect(sheet.findAllElements('row', namespace: '*').length, 65);
+    expect(
+      sheet
+          .findAllElements('dimension', namespace: '*')
+          .single
+          .getAttribute('ref'),
+      'A1:K65',
+    );
     expect(
       cell(sheet, 'A65').innerText,
       '同学${String.fromCharCode(0x4e00 + 61)}',

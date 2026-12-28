@@ -25,6 +25,13 @@ Uint8List exportAttendanceExcel(Uint8List template, AttendanceReport report) {
 
   // 原表预留 60 行。超出时复制最后一行的样式，不丢弃记录。
   final blank = rows.last.copy();
+  final lastRow = report.rows.length + 3;
+  if (lastRow > rows.length) {
+    doc
+        .findAllElements('dimension', namespace: '*')
+        .firstOrNull
+        ?.setAttribute('ref', 'A1:K$lastRow');
+  }
   for (final (index, record) in report.rows.indexed) {
     final rowNumber = index + 4;
     final XmlElement row;
@@ -39,10 +46,10 @@ Uint8List exportAttendanceExcel(Uint8List template, AttendanceReport report) {
       entry.name,
       AttendanceReport.college,
       report.className,
-      attendanceDate(entry.date),
+      record.dateLabel,
       record.range.label,
       for (final column in AttendanceColumn.values)
-        entry.kind.column == column ? record.range.length : null,
+        entry.kind.column == column ? record.count : null,
       AttendanceReport.teacher,
       if (entry.kind.column == AttendanceColumn.leave)
         entry.kind.label
@@ -54,7 +61,11 @@ Uint8List exportAttendanceExcel(Uint8List template, AttendanceReport report) {
       _writeValue(cell, values[column]);
     }
   }
-  archive.add(ArchiveFile.string(_sheetPath, doc.toXmlString()));
+  // 浏览器无需为几行数据同步压缩整份工作表。其他原始组件保留原压缩方式。
+  archive.add(
+    ArchiveFile.string(_sheetPath, doc.toXmlString())
+      ..compression = CompressionType.none,
+  );
   return ZipEncoder().encodeBytes(archive);
 }
 

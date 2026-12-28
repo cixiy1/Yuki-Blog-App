@@ -1,7 +1,7 @@
 name: yuki_blog_app
 description: "Yuki Blog - the mobile app of Yuki-blog, built for Class 2615."
 publish_to: 'none'
-version: 1.5.0-attendance
+version: 1.5.1-attendance
 
 environment:
   sdk: ^3.13.5
@@ -29,6 +29,7 @@ dev_dependencies:
     sdk: flutter
   integration_test:
     sdk: flutter
+  crypto: ^3.0.7
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.1
 

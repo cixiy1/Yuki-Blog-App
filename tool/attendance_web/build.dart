@@ -1,11 +1,25 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as image;
 import 'package:yuki_blog_app/core/attendance/attendance_excel.dart';
 import 'package:yuki_blog_app/core/timetable_resolver.dart';
 import 'package:yuki_blog_app/models/attendance.dart';
 import 'package:yuki_blog_app/models/timetable.dart';
+
+const _offlineFiles = {
+  'index.html',
+  'style.css',
+  'app.js',
+  'excel-worker.js',
+  'manifest.webmanifest',
+  'icon-180.png',
+  'icon-512.png',
+  'calendar.json',
+  'attendance-template.xlsx',
+  'engine.js',
+};
 
 /// 用法见 README。发布目录由白名单重建，不复制 Flutter 的账号、通知和本地文件。
 Future<void> main(List<String> args) async {
@@ -64,17 +78,11 @@ Future<void> main(List<String> args) async {
   ).firstMatch(File('pubspec.yaml').readAsStringSync())![1]!;
   final release = '$version-${DateTime.now().millisecondsSinceEpoch}';
   const allowed = {
-    'index.html',
-    'style.css',
-    'app.js',
+    ..._offlineFiles,
+    'update.html',
+    'update.js',
     'sw.js',
-    'manifest.webmanifest',
-    'icon-180.png',
-    'icon-512.png',
-    'calendar.json',
-    'attendance-template.xlsx',
     '_headers',
-    'engine.js',
   };
   out.createSync(recursive: true);
   void verifyFiles() {
@@ -113,20 +121,28 @@ void _writeSite(
   Map<String, List<Map<String, dynamic>>> suggestions,
 ) {
   final dest = scratch.path;
+  String integrity(String name) {
+    final bytes = File('$dest/$name').readAsBytesSync();
+    return 'sha256-${base64Encode(sha256.convert(bytes).bytes)}';
+  }
+
+  File(attendanceTemplate).copySync('$dest/attendance-template.xlsx');
+  final templateHash = integrity('attendance-template.xlsx');
   for (final f in [
     'index.html',
     'style.css',
     'app.js',
-    'sw.js',
+    'excel-worker.js',
+    'update.html',
+    'update.js',
     'manifest.webmanifest',
     '_headers',
   ]) {
     final s = File('$src/static/$f')
         .readAsStringSync()
-        .replaceAll('__CACHE_ID__', release);
+        .replaceAll('__TEMPLATE_HASH__', templateHash);
     File('$dest/$f').writeAsStringSync(s);
   }
-  File(attendanceTemplate).copySync('$dest/attendance-template.xlsx');
   File('$dest/calendar.json').writeAsStringSync(
     jsonEncode({
       'version': version,
@@ -135,6 +151,16 @@ void _writeSite(
     }),
   );
   _icon(dest);
+  // 上线切换时各资源可能短暂属于不同版本。仅允许同一批构建通过离线安装。
+  final manifest = {
+    for (final name in _offlineFiles)
+      (name == 'index.html' ? './' : name): integrity(name),
+  };
+  final worker = File('$src/static/sw.js')
+      .readAsStringSync()
+      .replaceAll('__CACHE_ID__', release)
+      .replaceAll('__ASSET_HASHES__', jsonEncode(manifest));
+  File('$dest/sw.js').writeAsStringSync(worker);
 }
 
 Future<void> _compile(String src, Directory scratch) async {

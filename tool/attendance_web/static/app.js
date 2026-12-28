@@ -75,7 +75,7 @@ let cal,
   report,
   page = 'home',
   edit,
-  savedFile,
+  exportJob,
   localBackup
 let timer,
   picker,
@@ -121,7 +121,7 @@ function commit(value) {
     }
     localStorage.setItem(key, value)
   } catch {
-    toast('设备未能保存。请检查 Safari 的网站存储设置或可用空间。')
+    toast('设备未能保存。请检查浏览器的网站存储设置或可用空间。')
     return false
   }
   raw = value
@@ -146,11 +146,12 @@ function render(target) {
   notice.hidden = true
   page = target
   dirty = false
-  if (target !== 'preview') savedFile = null
+  cancelExport()
   if (sheet.open) sheet.close()
   try {
     if (target === 'home') syncCalendar()
-    reloadBook()
+    // move 已核对本机版本。预览沿用首页的周报，不重复解析整学期。
+    if (target !== 'preview') reloadBook()
   } catch {
     return fatal('无法读取本机记录。为保护已有数据，已停止写入。请退出无痕浏览或检查网站数据权限。')
   }
@@ -419,7 +420,7 @@ function removeEntry() {
 }
 function shareable(file) {
   try {
-    return !!navigator.share && !!navigator.canShare?.({ files: [file] })
+    return !!file && !!navigator.share && (!navigator.canShare || navigator.canShare({ files: [file] }))
   } catch {
     return false
   }
@@ -436,48 +437,152 @@ function download(file) {
   toast('已请求下载，请在浏览器的下载列表或「文件」中查看')
 }
 async function shareFile(file) {
-  if (!shareable(file)) return download(file)
+  if (!shareable(file)) return toast('此浏览器不支持分享文件，请点「下载 Excel」')
   try {
     await navigator.share({ files: [file] })
   } catch (error) {
-    if (error.name !== 'AbortError') toast('未能打开分享面板，可以改用下载')
+    if (error?.name !== 'AbortError') toast('未能打开分享面板，请点「下载 Excel」')
   }
 }
 
-function preview() {
-  // 先在本机准备文件。分享按钮的点击会直接触发系统面板，保持用户手势有效。
-  try {
-    savedFile = new File([engine.excel(raw, week, template)], report.fileName, { type: mime })
-  } catch {
-    app.innerHTML = nav('导出预览') + '<p>未能生成 Excel，请返回并重试。已保存的记录不会丢失。</p>'
-    return
+// 文件只属于发起导出的那一次预览。返回、切周、重试都停止旧任务。
+function cancelExport() {
+  const job = exportJob
+  exportJob = null
+  if (!job) return
+  clearTimeout(job.timer)
+  job.worker?.terminate()
+  job.controller?.abort()
+  if (job.url) URL.revokeObjectURL(job.url)
+}
+
+function exportFailed(job, message, compatible = true) {
+  if (exportJob !== job) return
+  cancelExport()
+  $('#export-status').textContent = message + ' 本机记录已保留。'
+  if ($('#export-status').getBoundingClientRect().bottom > $('footer').getBoundingClientRect().top) {
+    toast(message)
   }
-  const table = `<div class="panel preview"><table>
+  $('.foot-inner').innerHTML =
+    (compatible ? btn('compatible-export', '兼容导出', 'secondary') : '') +
+    btn('retry-export', '重试生成', 'primary')
+}
+
+// 使用浏览器原生下载链接。某些内置浏览器只有 Blob，没有 File 或文件分享。
+function fileOrBlob(parts, name, type) {
+  try {
+    return new File(parts, name, { type })
+  } catch {
+    const blob = new Blob(parts, { type })
+    blob.name = name
+    return blob
+  }
+}
+
+function exportReady(job, bytes) {
+  if (exportJob !== job) return
+  clearTimeout(job.timer)
+  job.worker?.terminate()
+  try {
+    if (!(bytes instanceof Uint8Array) || bytes[0] !== 80 || bytes[1] !== 75) throw new Error()
+    job.file = fileOrBlob([bytes], report.fileName, mime)
+    const share = typeof File === 'function' && job.file instanceof File && shareable(job.file)
+    job.url = URL.createObjectURL(job.file)
+    $('.foot-inner').innerHTML =
+      `<a data-act="download" class="button ${share ? 'secondary' : 'primary'}" href="${esc(job.url)}" download="${esc(report.fileName)}">${icon('download')}下载 Excel</a>` +
+      (share ? btn('share', icon('share') + '分享 Excel', 'primary') : '')
+    const hint = share && onApple ? '分享后选「存储到文件」。' : '下载后请查看浏览器下载列表。'
+    $('#export-status').innerHTML =
+      `${hint}也可<a target="_blank" rel="noopener" href="${esc(job.url)}">打开文件</a>。`
+  } catch {
+    exportFailed(job, '浏览器未能创建 Excel 文件，请重试。')
+  }
+}
+
+function prepareExport(compatible = false) {
+  cancelExport()
+  const job = (exportJob = {})
+  $('#export-status').textContent = '正在用学校模板生成 Excel…'
+  $('.foot-inner').innerHTML = btn('', '正在生成 Excel…', 'primary', 'disabled')
+  job.timer = setTimeout(() => {
+    exportFailed(
+      job,
+      template ? '生成时间过长，可试用兼容导出。' : '未能读取学校模板，请联网重试。',
+      !!template,
+    )
+  }, 10000)
+  // 先把表格交给浏览器绘制。模板请求、文件构造、分享能力检测均与预览解耦。
+  requestAnimationFrame(async () => {
+    if (exportJob !== job) return
+    if (!template) {
+      try {
+        if (typeof AbortController !== 'undefined') job.controller = new AbortController()
+        const response = await fetch('./attendance-template.xlsx', {
+          signal: job.controller?.signal,
+          integrity: '__TEMPLATE_HASH__',
+        })
+        if (!response.ok) throw new Error()
+        const bytes = new Uint8Array(await response.arrayBuffer())
+        if (exportJob !== job) return
+        if (bytes[0] !== 80 || bytes[1] !== 75) throw new Error()
+        template = bytes
+      } catch {
+        return exportFailed(job, '未能读取学校模板，请联网重试。', false)
+      }
+    }
+    const book = JSON.stringify({ roster: [], entries: report.entries })
+    if (!compatible && typeof Worker === 'function') {
+      try {
+        job.worker = new Worker('./excel-worker.js')
+        const failed = () => exportFailed(job, '后台生成未完成，可试用兼容导出。')
+        job.worker.onerror = job.worker.onmessageerror = failed
+        job.worker.onmessage = ({ data }) => (data?.bytes ? exportReady(job, data.bytes) : failed())
+        job.worker.postMessage({ book, week, meta: cal.meta, template })
+        return
+      } catch {
+        job.worker?.terminate()
+      }
+    }
+    // 显式兼容模式，或 WebView 未提供 Worker。保留首次绘制和原生点击手势。
+    setTimeout(() => {
+      if (exportJob !== job) return
+      try {
+        exportReady(job, engine.excel(book, week, template))
+      } catch {
+        exportFailed(job, '未能生成 Excel，请重试。', false)
+      }
+    }, 0)
+  })
+}
+
+function preview() {
+  const multiDay = report.rows.some((r) => r.multiDay)
+  const table = `<div class="panel preview"><table class="${multiDay ? 'multi-day' : ''}">
     <thead><tr><th>姓名</th><th>日期</th><th>节序</th><th>类型</th><th>节数</th></tr></thead>
-    <tbody>${report.rows
-      .map(
-        (r) => `<tr><td>${esc(r.name)}</td>
-      <td>${dayText(r.day)}<small>${weekdays[report.dates.indexOf(r.day)]}</small></td>
+    <tbody>${
+      report.rows.length
+        ? report.rows
+            .map(
+              (r) => `<tr><td>${esc(r.name)}</td>
+      <td>${r.multiDay ? '<small class="dates">' + esc(r.multiDay) + '</small>' : dayText(r.day) + '<small>' + weekdays[report.dates.indexOf(r.day)] + '</small>'}</td>
       <td>${esc(r.periods)}</td><td>${config.kinds[r.kind]}</td><td>${r.count}</td></tr>`,
-      )
-      .join('')}
+            )
+            .join('')
+        : '<tr><td colspan="5">本周没有登记，将导出带周序的空白考勤表。</td></tr>'
+    }
     </tbody></table></div>`
-  const canShare = shareable(savedFile)
-  const actions = canShare
-    ? btn('download', icon('download') + '下载', 'secondary') +
-      btn('share', icon('share') + '分享 Excel', 'primary')
-    : btn('download', icon('download') + '下载 Excel', 'primary')
   app.innerHTML =
     nav('导出预览') +
     `<main>
     <p class="filename">${esc(report.fileName)}</p>
     <p class="note">${esc(config.college)}　班主任 ${esc(config.teacher)}</p>
     <h2 class="head">共 ${report.students} 人，${report.rows.length} 行，${report.periods} 节</h2>
-    ${report.rows.length ? table : '<section class="panel">本周没有登记，将导出带周序的空白考勤表。</section>'}
-    <p class="note">Excel 按学校模板导出，共 11 列，最后一列为「备注」。请假备注只填假别。</p>
-    ${canShare ? '<div class="hint">' + icon('share') + '点「分享 Excel」后，可选「存储到文件」或指定接收人。</div>' : ''}
+    ${table}
+    <div id="export-status" class="note" role="status"></div>
+    <p class="note">按学校模板填写至 K 列「备注」，请假只写假别。</p>
     </main>` +
-    foot(actions)
+    foot('')
+  prepareExport()
 }
 
 function help() {
@@ -485,18 +590,22 @@ function help() {
   const backup = JSON.stringify({ format: key, book })
   const today = new Date()
   const date = `${today.getFullYear()}-${today.getMonth() + 1}-${today.getDate()}`
-  localBackup = new File([backup], `软件2615考勤备份-${date}.json`, { type: 'application/json' })
+  localBackup = fileOrBlob([backup], `软件2615考勤备份-${date}.json`, 'application/json')
   app.innerHTML =
     nav('使用帮助与备份') +
     `<main class="help">
-    <section class="panel"><h2>在 iPhone 上使用</h2>
+    <section class="panel"><h2>登记和导出</h2>
       <ol class="instructions">
-        <li>用 Safari 打开，点「分享」→「添加到主屏幕」，如有「作为网页 App 打开」请开启。</li>
-        <li>从主屏幕图标进入，点「花名册」导入 .xlsx 或粘贴姓名，每行一人。核对后保存。</li>
+        <li>继续使用最初登记的浏览器或主屏幕图标。首次在 iPhone 上使用时，可先从 Safari 添加到主屏幕。</li>
+        <li>点「花名册」导入 .xlsx 或粘贴姓名，每行一人。核对后保存。</li>
         <li>在对应周次点「登记考勤」，可选多人和多个节次。点已有记录可修改或删除。</li>
-        <li>在「预览导出」中选择下载或分享 Excel。可把文件存进 iPhone 的「文件」。</li>
+        <li>点「预览导出」核对表格，再点「下载 Excel」。iPhone 也可点「分享 Excel」→「存储到文件」。后台生成超时可点「兼容导出」。</li>
       </ol>
       <p class="note" id="offline">${offlineLabel()}</p>
+    </section>
+    <section class="panel"><h2>填表规则</h2>
+      <p class="note">日期带星期。相同同学、类型和节序的多天记录合写日期，节数按实际天数累计。一天内不连续的节次分行，如「1-4」和「7、8」。</p>
+      <p class="note">请假备注只写病假、事假或公假，丧假按事假登记。旷课、迟到和早退填对应节数，备注留空。交表到 K 列「备注」为止。</p>
     </section>
     <section class="panel"><h2>本机备份</h2>
       <p class="note">现有 ${book.roster.length} 个姓名、${book.entries.length} 条登记。数据不会自动同步。请避免无痕浏览，清除网站数据、切换入口或更换手机前，先保存备份。</p>
@@ -504,7 +613,7 @@ function help() {
       <div class="quick">${btn('backup', icon('download') + '保存备份', 'soft wide', raw ? '' : 'disabled')}</div>
       ${buttonFile('restore', '从备份恢复', '.json,application/json')}
     </section>
-    <p class="note center">软件2615　${esc(cal.version)}<br>课表更新于 ${esc(cal.meta.updated)}</p>
+    <p class="note center">软件2615　${esc(cal.version)}　<a href="./update">检查更新</a><br>课表更新于 ${esc(cal.meta.updated)}</p>
     </main>`
 }
 function offlineLabel() {
@@ -642,9 +751,11 @@ function act(button) {
       if (!changing) saveRoster()
       return
     case 'share':
-      return shareFile(savedFile)
-    case 'download':
-      return download(savedFile)
+      return shareFile(exportJob?.file)
+    case 'retry-export':
+      return prepareExport()
+    case 'compatible-export':
+      return prepareExport(true)
     case 'backup':
       return download(localBackup)
     default:
@@ -709,26 +820,28 @@ window.addEventListener('pageshow', refreshDate)
 
 async function start() {
   try {
-    const [schedule, workbook] = await Promise.all([
-      fetch('./calendar.json'),
-      fetch('./attendance-template.xlsx'),
-    ])
-    if (!schedule.ok || !workbook.ok) throw new Error()
+    const schedule = await fetch('./calendar.json')
+    if (!schedule.ok) throw new Error()
     cal = await schedule.json()
-    template = new Uint8Array(await workbook.arrayBuffer())
-    if (template[0] !== 80 || template[1] !== 75) throw new Error()
     config = unwrap(engine.configure(JSON.stringify(cal.meta)))
     week = config.currentWeek
     history.replaceState({ attendance: 'home' }, '', '')
     render('home')
   } catch {
-    fatal('请在 Safari 中联网打开，检查网络后重试。')
+    fatal('请使用手机浏览器联网打开，检查网络后重试。')
     return
   }
   if ('serviceWorker' in navigator) {
     try {
-      await navigator.serviceWorker.register('./sw.js', { scope: './', updateViaCache: 'none' })
-      await navigator.serviceWorker.ready
+      const registration = await navigator.serviceWorker.register('./sw.js', {
+        scope: './',
+        updateViaCache: 'none',
+      })
+      if (!registration.active) {
+        // 首次安装碰到版本不一致时 ready 会一直等待，帮助页应提示联网更新。
+        const limit = new Promise((_, reject) => setTimeout(reject, 18000))
+        await Promise.race([navigator.serviceWorker.ready, limit])
+      }
       offlineReady = true
       if ($('#offline')) $('#offline').textContent = offlineLabel()
     } catch {
